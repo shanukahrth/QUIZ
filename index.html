@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quiz Control Panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/control.css">
+</head>
+<body>
+<div id="frozenBanner" class="frozen-banner" hidden>⏸ QUIZ FROZEN — audience sees “Technical pause”. Click <b>RESUME QUIZ</b> to continue.</div>
+<header class="top">
+  <div class="brand"><span class="logo-dot"></span><div><div class="brand-t" id="hdrTitle">Quiz Control Panel</div><div class="brand-s">Presenter console</div></div></div>
+  <nav class="tabs">
+    <button class="tab" data-tab="setup">1 · Setup</button>
+    <button class="tab" data-tab="live">2 · Live Control</button>
+    <button class="tab" data-tab="finalists" title="Finalists from the online qualifier">3 · Finalists</button>
+  </nav>
+  <div class="top-right">
+    <span class="pill" id="dispStatus" title="Is the audience display window connected?"><i class="dot"></i><span>Display: not connected</span></span>
+    <button class="btn sm" id="btnMute" title="Toggle sound (M)">🔊 Sound on</button>
+    <button class="btn sm primary" id="btnOpenDisplay" title="Open audience display (F)">🖥 Open Audience Display</button>
+    <button class="btn sm" id="btnHelp" title="Keyboard shortcuts">⌨ Shortcuts</button>
+  </div>
+</header>
+<main id="main">
+  <div id="viewSetup"></div>
+  <div id="viewLive" hidden></div>
+  <div id="viewFinalists" hidden></div>
+</main>
+<div id="toasts" class="toasts"></div>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="js/shared.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/sample-data.js"></script>
+<script src="js/excel.js"></script>
+<script src="js/control.js"></script>
+<script src="js/finalists.js"></script>
+</body>
+</html>
