@@ -59,7 +59,7 @@ All settings are listed in `.env.example`.
 1. **Competitions / Exams, then New examination.** Set the name, introduction, registration and exam windows (optional), duration (default 20 min), questions per participant (default 40), randomisation and the number of finalists (default 10).
 2. **Question bank.** Upload the Excel/CSV (columns: Round, Question Number, Question, Option A–D, Correct Answer; use the template button). Fix any errors in the preview, publish, tick the questions and **Assign selected to exam**. The pool can be larger than the questions per participant; each participant then gets a random selection.
 3. **Dashboard, then Activate registration.**
-4. **Share the registration link** (Dashboard, Copy link): `https://your-domain/e/<link-name>`. Put it in emails, WhatsApp, posters or a QR code. Participants register and the screen shows their **Participant ID and a 6-digit PIN** (they can download it). They sign in with these on exam day at the same link.
+4. **Share the registration link** (Dashboard, Copy link): `https://your-domain/e/<link-name>`. Put it in emails, WhatsApp, posters or a QR code. Participants register with name, mobile number and organisation (email is optional) and go straight to the exam page. On exam day they open the same link, choose **Sign in** and type only their **mobile number**.
 5. At the exam time, press **Start examination now** (or let the scheduled start open it). Watch **Live activity**. Answers are saved to the server on every click; the timer is held by the server and the exam submits itself at zero.
 6. **Close examination** when done (any attempt still running is submitted automatically). Open **Leaderboard**, press *Generate rankings*, filter, and **Export results to Excel**.
 7. **Top 10 finalists:** review, replace anyone who withdraws with a reserve, **Approve**, optionally **Auto-assign teams**, **Export**, and **Transfer to physical quiz**.
@@ -71,10 +71,10 @@ Results are **hidden from participants** until you tick *Publish results publicl
 One mark per correct answer (configurable). Rank = highest score first; ties are broken by the shortest time taken, then the earliest submission. Score always outranks speed. Everything is calculated on the server; correct answers are never sent to the browser.
 
 ## 6. Security and honesty notes
-- Scoring, timing and validation are server-side. Duplicate registrations (same NIC) and second attempts are blocked by the database.
+- Scoring, timing and validation are server-side. Duplicate registrations (same mobile number) and second attempts are blocked by the database.
 - Every start, submission, sign-in, session take-over, connection interruption, tab switch, offline period and copy/paste attempt is recorded in the **Audit log**, and the Live page shows them per participant.
 - **This does not make cheating impossible.** An unsupervised online exam cannot guarantee that the person at the keyboard is the registered participant or that no other device is being used. The audit trail gives you evidence to review, and the finalist round in the physical hall is your final check.
-- The system does not send email or SMS. The ID and PIN are shown on screen after registration; a participant who loses them can recover through NIC + mobile number, or you can reset the PIN in **Participants**.
+- The system does not send email or SMS. Participants sign in with their mobile number only (no ID, PIN or NIC), so anyone who knows a registered number could sign in as that person. A new sign-in signs the earlier one out, and every take-over is recorded in the audit log. A participant ID is still generated and used in the leaderboard and finalist lists.
 - Only single-answer, four-option questions are supported. Live pages refresh by polling every few seconds.
 - The rate limiter keeps its counters in memory and is designed for a single server instance.
 

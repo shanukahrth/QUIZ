@@ -69,28 +69,34 @@ const NIC = (i) => String(900000000 + i) + 'V';
   cookie = adminCookie;
 
   // ---------- registration ----------
-  r = await call('POST', `/api/p/exams/${slug}/register`, { full_name: 'A', nic: 'bad', mobile: '1', email: 'x', organisation: '' });
-  ok(r.status === 422 && r.body.fields.nic && r.body.fields.email && r.body.fields.organisation, 'register: field validation');
+  r = await call('POST', `/api/p/exams/${slug}/register`, { full_name: 'A', mobile: '1', email: 'x', organisation: '' });
+  ok(r.status === 422 && r.body.fields.mobile && r.body.fields.email && r.body.fields.organisation, 'register: field validation');
   r = await call('POST', `/api/admin/exams/${exam.id}/action`, { action: 'registration_open' });
-  const regs = await Promise.all(Array.from({ length: 3 }, () => call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Dup Person', nic: NIC(1), mobile: '0771234567', email: 'd@x.lk', organisation: 'Org' })));
-  ok(regs.filter((x) => x.status === 200).length === 1 && regs.filter((x) => x.status === 409).length === 2, 'register: concurrent duplicate NIC -> exactly one success');
+  const regs = await Promise.all(Array.from({ length: 3 }, () => call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Dup Person', mobile: '0771234567', email: 'd@x.lk', organisation: 'Org' })));
+  ok(regs.filter((x) => x.status === 200).length === 1 && regs.filter((x) => x.status === 409).length === 2, 'register: concurrent duplicate mobile -> exactly one success');
   const dupReg = regs.find((x) => x.status === 200).body;
-  ok(/^TQ-[A-Z0-9]{6}$/.test(dupReg.participant_id) && /^\d{6}$/.test(dupReg.pin), 'register: unique participant ID + PIN issued');
+  ok(/^TQ-[A-Z0-9]{6}$/.test(dupReg.participant_id), 'register: unique participant ID issued');
 
   // 60 simultaneous participants
   const N = 60;
-  const people = await Promise.all(Array.from({ length: N }, (_, i) => call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Person ' + (i + 10), nic: NIC(i + 10), mobile: '07712' + String(10000 + i), email: `p${i}@example.lk`, organisation: ['Alpha', 'Beta', 'Gamma'][i % 3] })));
+  const people = await Promise.all(Array.from({ length: N }, (_, i) => call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Person ' + (i + 10), mobile: '07712' + String(10000 + i), email: `p${i}@example.lk`, organisation: ['Alpha', 'Beta', 'Gamma'][i % 3] })));
   ok(people.every((x) => x.status === 200), `register: ${N} simultaneous registrations`);
-  const ids = people.map((x) => x.body);
+  const ids = people.map((x, i) => Object.assign({}, x.body, { _mobile: '07712' + String(10000 + i) }));
   ok(new Set(ids.map((x) => x.participant_id)).size === N, 'register: all IDs unique');
 
   // login / bad PIN lockout
-  r = await call('POST', '/api/p/login', { participant_id: ids[0].participant_id, pin: '000000' === ids[0].pin ? '111111' : '000000' });
-  ok(r.status === 401, 'login: wrong PIN rejected');
+  r = await call('POST', '/api/p/login', { exam_slug: slug, mobile: '0700000000' });
+  ok(r.status === 404, 'login: unregistered mobile rejected');
+  r = await call('POST', '/api/p/login', { exam_slug: slug, mobile: '+94' + ids[0]._mobile.slice(1) });
+  ok(r.status === 200 && r.body.token, 'login: +94 / 0 formats of the same mobile both work');
+  r = await call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Same Number', mobile: '+94' + ids[0]._mobile.slice(1), organisation: 'X' });
+  ok(r.status === 409, 'register: same mobile in a different format is a duplicate');
+  r = await call('POST', `/api/p/exams/${slug}/register`, { full_name: 'No Email Needed', mobile: '0761234500', organisation: 'X' });
+  ok(r.status === 200 && r.body.token, 'register: works without NIC or email and signs the participant in');
 
   // ---------- registration closed state / not open exam ----------
   await call('POST', `/api/admin/exams/${exam.id}/action`, { action: 'exam_schedule' });
-  const early = await call('POST', '/api/p/login', { participant_id: ids[0].participant_id, pin: ids[0].pin });
+  const early = await call('POST', '/api/p/login', { exam_slug: slug, mobile: ids[0]._mobile });
   r = await call('POST', '/api/p/start', {}, { token: early.body.token });
   ok(r.status === 403, 'exam: cannot start before it opens');
   await call('POST', `/api/admin/exams/${exam.id}/action`, { action: 'exam_start' });
@@ -104,7 +110,7 @@ const NIC = (i) => String(900000000 + i) + 'V';
   const results = [];
   let leaked = false;
   const run = async (i) => {
-    const l = await call('POST', '/api/p/login', { participant_id: ids[i].participant_id, pin: ids[i].pin });
+    const l = await call('POST', '/api/p/login', { exam_slug: slug, mobile: ids[i]._mobile });
     const token = l.body.token;
     const s = await call('POST', '/api/p/start', {}, { token });
     if (s.status !== 200) return { err: s };
@@ -170,14 +176,14 @@ const NIC = (i) => String(900000000 + i) + 'V';
   ok(r.status === 401 || r.status === 404, 'security: participant token cannot use admin API');
 
   // ---------- reconnect, session takeover, out-of-order seq ----------
-  const reg = await call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Recon Person', nic: NIC(999), mobile: '0779999999', email: 'r@x.lk', organisation: 'Alpha' });
+  const reg = await call('POST', `/api/p/exams/${slug}/register`, { full_name: 'Recon Person', mobile: '0779999999', email: 'r@x.lk', organisation: 'Alpha' });
   const rid = reg.body;
-  let l1 = await call('POST', '/api/p/login', { participant_id: rid.participant_id, pin: rid.pin });
+  let l1 = await call('POST', '/api/p/login', { exam_slug: slug, mobile: '0779999999' });
   let s1 = await call('POST', '/api/p/start', {}, { token: l1.body.token });
   const qs = s1.body.questions; let seq = Date.now() * 1000;
   await call('POST', '/api/p/answer', { question_id: qs[0].id, pos: 2, seq: seq + 10 }, { token: l1.body.token });
   r = await call('POST', '/api/p/answer', { question_id: qs[0].id, pos: 1, seq: seq + 5 }, { token: l1.body.token }); // stale, ignored
-  const l2 = await call('POST', '/api/p/login', { participant_id: rid.participant_id, pin: rid.pin });
+  const l2 = await call('POST', '/api/p/login', { exam_slug: slug, mobile: '0779999999' });
   const s2 = await call('GET', '/api/p/session', undefined, { token: l2.body.token });
   ok(s2.body.answers[qs[0].id] === 2, 'reconnect: saved answer restored; out-of-order (stale) save ignored');
   ok(s2.body.attempt.id === s1.body.attempt.id && JSON.stringify(s2.body.questions.map((q) => q.id)) === JSON.stringify(qs.map((q) => q.id)), 'reconnect: same attempt, same question order');
@@ -196,8 +202,8 @@ const NIC = (i) => String(900000000 + i) + 'V';
   await call('PUT', `/api/admin/exams/${ex2.id}/questions`, { ids: bank.slice(0, 5).map((q) => q.id) });
   await call('POST', `/api/admin/exams/${ex2.id}/action`, { action: 'registration_open' });
   await call('POST', `/api/admin/exams/${ex2.id}/action`, { action: 'exam_start' });
-  const rg = (await call('POST', `/api/p/exams/${ex2.slug}/register`, { full_name: 'Timer Person', nic: NIC(5), mobile: '0771111111', email: 't@x.lk', organisation: 'T' })).body;
-  const lt = (await call('POST', '/api/p/login', { participant_id: rg.participant_id, pin: rg.pin })).body.token;
+  const rg = (await call('POST', `/api/p/exams/${ex2.slug}/register`, { full_name: 'Timer Person', mobile: '0771111111', email: 't@x.lk', organisation: 'T' })).body;
+  const lt = (await call('POST', '/api/p/login', { exam_slug: ex2.slug, mobile: '0771111111' })).body.token;
   const st = await call('POST', '/api/p/start', {}, { token: lt });
   const dur = st.body.attempt.deadline_at - st.body.attempt.started_at;
   ok(dur === 6000, 'timer: deadline is start + duration, computed on the server (6s)');
@@ -216,7 +222,7 @@ const NIC = (i) => String(900000000 + i) + 'V';
   // ---------- admin features ----------
   r = await call('GET', `/api/admin/exams/${exam.id}/stats`);
   const stt = r.body.stats;
-  ok(stt.registered === N + 2 && stt.completed === N && stt.in_progress === 1 && stt.pending === 1 && stt.highest_score === 20, 'dashboard: stats correct (registered, completed, in-progress, pending, highest)');
+  ok(stt.registered === N + 3 && stt.completed === N && stt.in_progress === 1 && stt.pending === 2 && stt.highest_score === 20, 'dashboard: stats correct (registered, completed, in-progress, pending, highest)');
   r = await call('GET', `/api/admin/exams/${exam.id}/live`);
   ok(r.body.active.length === 1 && r.body.active[0].answered === 0 + 0, 'live: in-progress participant visible');
   r = await call('GET', `/api/admin/exams/${exam.id}/leaderboard?org=Alpha&status=submitted`);
@@ -247,7 +253,7 @@ const NIC = (i) => String(900000000 + i) + 'V';
   // exam close auto-submits in-progress
   r = await call('POST', `/api/admin/exams/${exam.id}/action`, { action: 'exam_close' });
   ok(r.status === 200 && r.body.auto_submitted === 1, 'exam close: in-progress attempts auto-submitted');
-  const after = await call('POST', '/api/p/start', {}, { token: (await call('POST', '/api/p/login', { participant_id: rid.participant_id, pin: rid.pin })).body.token });
+  const after = await call('POST', '/api/p/start', {}, { token: (await call('POST', '/api/p/login', { exam_slug: slug, mobile: '0779999999' })).body.token });
   ok(after.status === 409 || after.status === 403, 'exam close: closed exam cannot be re-entered');
 
   // edit blocked after attempts

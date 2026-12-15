@@ -269,21 +269,12 @@ module.exports = function (route, { secret }) {
     if (!p) throw new HttpError(404, 'Participant not found.');
     const b = c.body;
     const name = U.clean(b.full_name || p.full_name, 100), org = U.clean(b.organisation || p.organisation, 120), email = U.clean(b.email || p.email, 160).toLowerCase();
-    const mobile = b.mobile ? U.normMobile(b.mobile) : p.mobile, nic = b.nic ? U.normNic(b.nic) : p.nic_norm;
-    if (!U.isNic(nic)) throw new HttpError(400, 'Invalid NIC.'); if (!U.isMobile(mobile)) throw new HttpError(400, 'Invalid mobile number.'); if (!U.isEmail(email)) throw new HttpError(400, 'Invalid email.');
-    if (nic !== p.nic_norm && await db().get('SELECT id FROM participants WHERE exam_id = ? AND nic_norm = ?', [p.exam_id, nic])) throw new HttpError(409, 'That NIC is already registered.');
-    await db().run('UPDATE participants SET full_name = ?, organisation = ?, email = ?, mobile = ?, nic = ?, nic_norm = ? WHERE id = ?', [name, org, email, mobile, nic, nic, p.id]);
+    const mobile = b.mobile ? U.normMobile(b.mobile) : p.mobile, key = U.mobileKey(mobile);
+    if (!U.isMobile(mobile)) throw new HttpError(400, 'Invalid mobile number.'); if (email && !U.isEmail(email)) throw new HttpError(400, 'Invalid email.');
+    if (key !== U.mobileKey(p.mobile) && await db().get('SELECT id FROM participants WHERE exam_id = ? AND id <> ? AND (nic_norm = ? OR mobile LIKE ?)', [p.exam_id, p.id, key, '%' + key])) throw new HttpError(409, 'That mobile number is already registered.');
+    await db().run('UPDATE participants SET full_name = ?, organisation = ?, email = ?, mobile = ?, nic_norm = ? WHERE id = ?', [name, org, email, mobile, key, p.id]);
     await E.audit(db(), Object.assign(actor(c), { examId: p.exam_id, participantId: p.id, event: 'participant_edited' }));
     return { ok: true };
-  });
-  route('POST', '/api/admin/participants/:pid/reset-pin', W, async (c) => {
-    const p = await db().get('SELECT * FROM participants WHERE id = ?', [c.params.pid]);
-    if (!p) throw new HttpError(404, 'Participant not found.');
-    const pin = U.newPin();
-    await db().run('UPDATE participants SET pin_hash = ?, failed_logins = 0, locked_until = 0 WHERE id = ?', [U.pinHash(secret, p.code, pin), p.id]);
-    await db().run('UPDATE participant_sessions SET active = 0 WHERE participant_id = ?', [p.id]);
-    await E.audit(db(), Object.assign(actor(c), { examId: p.exam_id, participantId: p.id, event: 'participant_pin_reset' }));
-    return { participant_id: p.code, pin };
   });
   route('POST', '/api/admin/participants/:pid/void-attempt', W, async (c) => {
     const p = await db().get('SELECT * FROM participants WHERE id = ?', [c.params.pid]);

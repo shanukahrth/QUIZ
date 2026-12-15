@@ -66,16 +66,16 @@ module.exports = function (route, { secret }) {
     if (!U.hit('reg:' + c.ip, parseInt(process.env.REG_LIMIT || '300', 10), 600e3)) throw new HttpError(429, 'Too many registrations from this network. Please wait a few minutes.');
     const ex = await examBySlug(c.params.slug);
     const b = c.body;
-    const f = { name: U.clean(b.full_name, 100), nic: U.normNic(b.nic), mobile: U.normMobile(b.mobile), email: U.clean(b.email, 160).toLowerCase(), org: U.clean(b.organisation, 120) };
+    const f = { name: U.clean(b.full_name, 100), mobile: U.normMobile(b.mobile), email: U.clean(b.email, 160).toLowerCase(), org: U.clean(b.organisation, 120) };
     const errors = {};
     if (f.name.length < 2) errors.full_name = 'Please enter your full name.';
-    if (!f.nic) errors.nic = 'NIC number is required.'; else if (!U.isNic(f.nic)) errors.nic = 'Enter a valid NIC (9 digits + V/X, or 12 digits).';
     if (!f.mobile) errors.mobile = 'Mobile number is required.'; else if (!U.isMobile(f.mobile)) errors.mobile = 'Enter a valid mobile number.';
-    if (!f.email) errors.email = 'Email address is required.'; else if (!U.isEmail(f.email)) errors.email = 'Enter a valid email address.';
+    if (f.email && !U.isEmail(f.email)) errors.email = 'Enter a valid email address.';
     if (!f.org) errors.organisation = 'Organisation / Department is required.';
     if (Object.keys(errors).length) throw new HttpError(422, 'Please correct the highlighted fields.', { fields: errors });
 
-    const pin = U.newPin();
+    const pin = U.newPin(); // kept only for the organiser's legacy PIN sign-in; participants sign in with their mobile number
+    const key = U.mobileKey(f.mobile);
     for (let attempt = 0; attempt < 6; attempt++) {
       const pcode = `${ex.id_prefix}-${U.code(6)}`;
       try {
@@ -84,19 +84,20 @@ module.exports = function (route, { secret }) {
           const cnt = (await t.get('SELECT COUNT(*) AS c FROM participants WHERE exam_id = ?', [ex.id])).c;
           const st = E.registrationState(fresh, cnt);
           if (st !== 'open') throw new HttpError(403, { inactive: 'Registration is not open.', not_yet: 'Registration has not opened yet.', closed: 'Registration is closed.', full: 'Registration is full. The maximum number of participants has been reached.' }[st]);
-          const dup = await t.get('SELECT id FROM participants WHERE exam_id = ? AND nic_norm = ?', [ex.id, f.nic]);
-          if (dup) throw new HttpError(409, 'This NIC number is already registered for this competition.', { fields: { nic: 'This NIC number is already registered.' } });
+          const dup = await t.get('SELECT id FROM participants WHERE exam_id = ? AND (nic_norm = ? OR mobile LIKE ?)', [ex.id, key, '%' + key]);
+          if (dup) throw new HttpError(409, 'This mobile number is already registered. Use "Sign in" with the same number.', { fields: { mobile: 'Already registered. Use Sign in with this number.' } });
           const id = U.rid(10), now = Date.now();
           await t.run('INSERT INTO participants (id, exam_id, code, full_name, nic, nic_norm, mobile, email, organisation, pin_hash, registered_at, ip) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-            [id, ex.id, pcode, f.name, f.nic, f.nic, f.mobile, f.email, f.org, U.pinHash(secret, pcode, pin), now, c.ip]);
+            [id, ex.id, pcode, f.name, '', key, f.mobile, f.email, f.org, U.pinHash(secret, pcode, pin), now, c.ip]);
           await E.audit(t, { actorType: 'participant', actorId: pcode, examId: ex.id, participantId: id, ip: c.ip, event: 'registration' });
-          return { code: pcode, registered_at: now };
+          const token = await openSession(t, { id, code: pcode, exam_id: ex.id }, c);
+          return { code: pcode, registered_at: now, token };
         });
-        return { ok: true, participant_id: out.code, pin, full_name: f.name, registered_at: out.registered_at };
+        return { ok: true, participant_id: out.code, full_name: f.name, registered_at: out.registered_at, token: out.token };
       } catch (e) {
         if (e instanceof HttpError) throw e;
         const msg = String(e.message || '') + String(e.code || '');
-        if (/nic|participants\.exam_id/i.test(msg) && /UNIQUE|23505|unique/i.test(msg)) throw new HttpError(409, 'This NIC number is already registered for this competition.', { fields: { nic: 'This NIC number is already registered.' } });
+        if (/nic|participants\.exam_id/i.test(msg) && /UNIQUE|23505|unique/i.test(msg)) throw new HttpError(409, 'This mobile number is already registered. Use "Sign in" with the same number.', { fields: { mobile: 'Already registered. Use Sign in with this number.' } });
         if (/UNIQUE|23505|unique/i.test(msg)) continue; // participant-code collision, retry
         throw e;
       }
@@ -104,56 +105,35 @@ module.exports = function (route, { secret }) {
     throw new HttpError(500, 'Could not generate a participant ID. Please try again.');
   });
 
-  /* ---------- login / recovery ---------- */
-  route('POST', '/api/p/login', async (c) => {
-    const code = String(c.body.participant_id || '').trim().toUpperCase();
-    const pin = String(c.body.pin || '').trim();
-    if (!U.hit('login:' + c.ip, parseInt(process.env.LOGIN_LIMIT || '120', 10), 600e3)) throw new HttpError(429, 'Too many sign-in attempts. Please wait a few minutes.');
-    const p = code ? await db().get('SELECT * FROM participants WHERE code = ?', [code]) : null;
-    const bad = new HttpError(401, 'Participant ID or PIN is incorrect.');
-    if (!p) throw bad;
-    if (p.locked_until > Date.now()) throw new HttpError(429, 'Too many wrong PIN attempts. Try again in a few minutes, or ask the organiser to reset your PIN.');
-    if (!U.safeEq(U.pinHash(secret, p.code, pin), p.pin_hash)) {
-      const fails = p.failed_logins + 1;
-      const lock = fails >= 5 ? Date.now() + 10 * 60e3 : 0;
-      await db().run('UPDATE participants SET failed_logins = ?, locked_until = ? WHERE id = ?', [lock ? 0 : fails, lock, p.id]);
-      await E.audit(db(), { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: lock ? 'login_locked' : 'login_failed' });
-      throw bad;
-    }
+  /* ---------- login ---------- */
+  // Opens a fresh session; any older session of the same participant is signed out (and logged as a takeover if an exam is running).
+  async function openSession(t, p, c) {
     const token = U.rid(24), now = Date.now();
-    const prev = await db().all('SELECT ip FROM participant_sessions WHERE participant_id = ? AND active = 1', [p.id]);
-    await db().tx(async (t) => {
-      await t.run('UPDATE participant_sessions SET active = 0 WHERE participant_id = ?', [p.id]);
-      await t.run('INSERT INTO participant_sessions (token_hash, participant_id, created_at, expires_at, ip, ua, active) VALUES (?,?,?,?,?,?,1)', [U.sha256(token), p.id, now, now + SESSION_MS, c.ip, c.ua.slice(0, 250)]);
-      await t.run('UPDATE participants SET failed_logins = 0, locked_until = 0 WHERE id = ?', [p.id]);
-      await E.audit(t, { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: 'login' });
-      const a = await t.get("SELECT * FROM attempts WHERE participant_id = ? AND status = 'in_progress'", [p.id]);
-      if (a && prev.length) {
-        await E.audit(t, { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: 'session_takeover', detail: { previous_ips: prev.map((x) => x.ip), new_ip: c.ip } });
-      }
-      if (a && a.start_ip && a.start_ip !== c.ip) {
-        await E.audit(t, { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: 'ip_change', detail: { started_from: a.start_ip, now: c.ip } });
-      }
-    });
-    const ex = await db().get('SELECT * FROM exams WHERE id = ?', [p.exam_id]);
-    return { token, participant: { code: p.code, full_name: p.full_name, organisation: p.organisation }, exam: await examPublic(ex) };
-  });
+    const prev = await t.all('SELECT ip FROM participant_sessions WHERE participant_id = ? AND active = 1', [p.id]);
+    await t.run('UPDATE participant_sessions SET active = 0 WHERE participant_id = ?', [p.id]);
+    await t.run('INSERT INTO participant_sessions (token_hash, participant_id, created_at, expires_at, ip, ua, active) VALUES (?,?,?,?,?,?,1)', [U.sha256(token), p.id, now, now + SESSION_MS, c.ip, c.ua.slice(0, 250)]);
+    await t.run('UPDATE participants SET failed_logins = 0, locked_until = 0 WHERE id = ?', [p.id]);
+    await E.audit(t, { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: 'login' });
+    const a = await t.get("SELECT * FROM attempts WHERE participant_id = ? AND status = 'in_progress'", [p.id]);
+    if (a && prev.length) await E.audit(t, { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: 'session_takeover', detail: { previous_ips: prev.map((x) => x.ip), new_ip: c.ip } });
+    if (a && a.start_ip && a.start_ip !== c.ip) await E.audit(t, { actorType: 'participant', actorId: p.code, examId: p.exam_id, participantId: p.id, ip: c.ip, event: 'ip_change', detail: { started_from: a.start_ip, now: c.ip } });
+    return token;
+  }
 
-  route('POST', '/api/p/recover', async (c) => {
-    if (!U.hit('rec:' + c.ip, 30, 600e3)) throw new HttpError(429, 'Too many attempts. Please wait a few minutes.');
+  // Participants sign in with the mobile number they registered with (no ID, PIN or NIC).
+  route('POST', '/api/p/login', async (c) => {
+    if (!U.hit('login:' + c.ip, parseInt(process.env.LOGIN_LIMIT || '120', 10), 600e3)) throw new HttpError(429, 'Too many sign-in attempts. Please wait a few minutes.');
     const ex = await examBySlug(c.body.exam_slug);
-    const nic = U.normNic(c.body.nic), mobile = U.normMobile(c.body.mobile);
-    const p = await db().get('SELECT * FROM participants WHERE exam_id = ? AND nic_norm = ?', [ex.id, nic]);
-    if (!p || p.mobile !== mobile) throw new HttpError(404, 'No registration matches those details.');
-    const a = await getAttempt(p.id);
-    if (a && a.status === 'in_progress') throw new HttpError(403, 'Your examination is in progress. Please contact the organiser to reset your PIN.');
-    const pin = U.newPin();
-    await db().tx(async (t) => {
-      await t.run('UPDATE participants SET pin_hash = ?, failed_logins = 0, locked_until = 0 WHERE id = ?', [U.pinHash(secret, p.code, pin), p.id]);
-      await t.run('UPDATE participant_sessions SET active = 0 WHERE participant_id = ?', [p.id]);
-      await E.audit(t, { actorType: 'participant', actorId: p.code, examId: ex.id, participantId: p.id, ip: c.ip, event: 'pin_recovered' });
-    });
-    return { participant_id: p.code, pin, full_name: p.full_name };
+    const mobile = U.normMobile(c.body.mobile);
+    if (!U.isMobile(mobile)) throw new HttpError(422, 'Enter the mobile number you registered with.', { fields: { mobile: 'Enter a valid mobile number.' } });
+    const key = U.mobileKey(mobile);
+    const p = await db().get('SELECT * FROM participants WHERE exam_id = ? AND (nic_norm = ? OR mobile LIKE ?) ORDER BY registered_at LIMIT 1', [ex.id, key, '%' + key]);
+    if (!p) {
+      await E.audit(db(), { actorType: 'participant', actorId: key, examId: ex.id, ip: c.ip, event: 'login_failed', detail: { reason: 'mobile_not_registered' } });
+      throw new HttpError(404, 'This mobile number is not registered for this competition. Please register first.');
+    }
+    const token = await db().tx((t) => openSession(t, p, c));
+    return { token, participant: { code: p.code, full_name: p.full_name, organisation: p.organisation }, exam: await examPublic(ex) };
   });
 
   /* ---------- session / exam ---------- */

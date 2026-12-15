@@ -52,7 +52,6 @@
     if (r.view === 'landing') return viewLanding();
     if (r.view === 'register') return viewRegister();
     if (r.view === 'login') return viewLogin();
-    if (r.view === 'recover') return viewRecover();
     if (r.view === 'exam') return viewExamGate();
     if (r.view === 'results') return viewResults();
     viewHome();
@@ -111,15 +110,15 @@
       }
       app.innerHTML = '<div class="topbar"><div class="wrap"><b>' + esc(ex.title) + '</b><a data-link href="/e/' + esc(S.slug) + '">← Back</a></div></div>' +
         '<div class="main" style="margin-top:20px"><div class="card"><h2>Register</h2><div id="formErr"></div><form class="form" id="regForm" novalidate>' +
-        fieldHtml('full_name', 'Full name', 'text', '', 'As on your NIC') + fieldHtml('nic', 'NIC number', 'text', 'Old format (9 digits + V) or new format (12 digits). Each NIC can register once.', '') +
-        fieldHtml('mobile', 'Mobile number', 'tel', '', '07XXXXXXXX') + fieldHtml('email', 'Email address', 'email', '', 'name@example.com') +
+        fieldHtml('full_name', 'Full name', 'text', '', 'Your full name') + fieldHtml('mobile', 'Mobile number', 'tel', 'You will use this number to sign in. Each number can register once.', '07XXXXXXXX') +
+        fieldHtml('email', 'Email address (optional)', 'email', '', 'name@example.com') +
         fieldHtml('organisation', 'Organisation / Department', 'text', '', '') +
         '<button class="btn primary lg" type="submit" id="regBtn">Register</button></form></div></div>';
       document.getElementById('regForm').addEventListener('submit', submitRegister);
     }).catch(function () { notFound(); });
   }
   function setErrors(fields) {
-    ['full_name', 'nic', 'mobile', 'email', 'organisation'].forEach(function (k) {
+    ['full_name', 'mobile', 'email', 'organisation'].forEach(function (k) {
       var f = document.getElementById('f_' + k); if (!f) return;
       f.classList.toggle('err', !!(fields && fields[k]));
       f.querySelector('.msg').textContent = (fields && fields[k]) || '';
@@ -127,12 +126,11 @@
   }
   function submitRegister(e) {
     e.preventDefault();
-    var v = {}; ['full_name', 'nic', 'mobile', 'email', 'organisation'].forEach(function (k) { v[k] = document.getElementById(k).value.trim(); });
+    var v = {}; ['full_name', 'mobile', 'email', 'organisation'].forEach(function (k) { v[k] = document.getElementById(k).value.trim(); });
     var errs = {};
     if (v.full_name.length < 2) errs.full_name = 'Please enter your full name.';
-    if (!/^(\d{9}[vVxX]|\d{12})$/.test(v.nic.replace(/\s/g, ''))) errs.nic = 'Enter a valid NIC (9 digits + V/X, or 12 digits).';
     if (v.mobile.replace(/\D/g, '').length < 9) errs.mobile = 'Enter a valid mobile number.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email)) errs.email = 'Enter a valid email address.';
+    if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email)) errs.email = 'Enter a valid email address.';
     if (!v.organisation) errs.organisation = 'Organisation / Department is required.';
     setErrors(errs); document.getElementById('formErr').innerHTML = '';
     if (Object.keys(errs).length) return;
@@ -144,55 +142,27 @@
         document.getElementById('formErr').innerHTML = '<div class="alert err">' + esc(r.data.error || 'Registration failed.') + '</div>';
         return;
       }
-      showConfirmation(r.data);
+      setToken(r.data.token); S.justRegistered = r.data.full_name; go('/e/' + S.slug + '/exam');
     }).catch(function () { btn.disabled = false; btn.textContent = 'Register'; document.getElementById('formErr').innerHTML = '<div class="alert err">Could not reach the server. Please check your connection and try again.</div>'; });
   }
-  function showConfirmation(d) {
-    var ex = S.exam;
-    app.innerHTML = '<div class="main" style="margin-top:30px"><div class="card center"><div class="bigcheck">✓</div><h2>Registration successful</h2>' +
-      '<p>Thank you, <b>' + esc(d.full_name) + '</b>. You are registered for <b>' + esc(ex.title) + '</b>.</p>' +
-      '<div class="idbox"><div class="lab">Your participant ID</div><div class="val">' + esc(d.participant_id) + '</div><div class="lab" style="margin-top:14px">Your PIN</div><div class="val pin">' + esc(d.pin) + '</div></div>' +
-      '<div class="alert warn" style="text-align:left"><b>Save these now.</b> You need both your participant ID and PIN to sign in and take the examination. Take a screenshot or download them below. Registered on ' + esc(fmt(d.registered_at)) + '.</div>' +
-      '<div class="row" style="justify-content:center;margin:12px 0"><button class="btn" id="dl">Download ID &amp; PIN</button><button class="btn" id="cp">Copy</button><button class="btn" id="pr">Print</button></div>' +
-      '<p class="muted small">Examination: ' + (ex.exam_open_at ? esc(fmt(ex.exam_open_at)) : 'date to be announced') + ' · ' + esc(ex.duration_min) + ' minutes</p>' +
-      '<a class="btn primary lg" data-link href="/e/' + esc(S.slug) + '/login">Continue to sign in</a></div></div>';
-    var text = 'Competition: ' + ex.title + '\nName: ' + d.full_name + '\nParticipant ID: ' + d.participant_id + '\nPIN: ' + d.pin + '\nRegistered: ' + fmt(d.registered_at) + '\nSign in at: ' + location.origin + '/e/' + S.slug + '/login\n';
-    document.getElementById('dl').onclick = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'participant-' + d.participant_id + '.txt'; document.body.appendChild(a); a.click(); a.remove(); };
-    document.getElementById('cp').onclick = function () { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast('Copied'); }, function () { toast('Copy not available – use Download'); }); };
-    document.getElementById('pr').onclick = function () { window.print(); };
-  }
-
   /* ---------- login / recover ---------- */
   function viewLogin() {
     loadExam(S.slug).then(function (ex) {
       app.innerHTML = '<div class="topbar"><div class="wrap"><b>' + esc(ex.title) + '</b><a data-link href="/e/' + esc(S.slug) + '">← Back</a></div></div>' +
-        '<div class="main" style="margin-top:20px"><div class="card"><h2>Sign in</h2><div id="lErr"></div><form class="form" id="lf">' +
-        '<div class="field"><label for="pid">Participant ID</label><input id="pid" autocomplete="username" autocapitalize="characters" placeholder="e.g. QZ-AB12CD"></div>' +
-        '<div class="field"><label for="pin">PIN</label><input id="pin" inputmode="numeric" autocomplete="current-password" type="password" maxlength="6" placeholder="6-digit PIN"></div>' +
+        '<div class="main" style="margin-top:20px"><div class="card"><h2>Sign in</h2><p class="muted">Enter the mobile number you registered with.</p><div id="lErr"></div><form class="form" id="lf">' +
+        '<div class="field"><label for="mob">Mobile number</label><input id="mob" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XXXXXXXX"></div>' +
         '<button class="btn primary lg" id="lb" type="submit">Sign in</button></form>' +
-        '<p class="small"><a data-link href="/e/' + esc(S.slug) + '/recover">Forgot your ID or PIN?</a></p></div></div>';
+        '<p class="small">Not registered yet? <a data-link href="/e/' + esc(S.slug) + '/register">Register</a></p></div></div>';
       document.getElementById('lf').addEventListener('submit', function (e) {
         e.preventDefault();
         var b = document.getElementById('lb'); b.disabled = true;
-        api('POST', '/api/p/login', { participant_id: document.getElementById('pid').value, pin: document.getElementById('pin').value }).then(function (r) {
+        api('POST', '/api/p/login', { exam_slug: S.slug, mobile: document.getElementById('mob').value }).then(function (r) {
           b.disabled = false;
-          if (!r.ok) { document.getElementById('lErr').innerHTML = '<div class="alert err">' + esc(r.data.error || 'Sign in failed') + '</div>'; return; }
+          if (!r.ok) { document.getElementById('lErr').innerHTML = '<div class="alert err">' + esc((r.data.fields && r.data.fields.mobile) || r.data.error || 'Sign in failed') + '</div>'; return; }
           setToken(r.data.token); go('/e/' + S.slug + '/exam');
         }).catch(function () { b.disabled = false; document.getElementById('lErr').innerHTML = '<div class="alert err">Could not reach the server.</div>'; });
       });
     }).catch(function () { notFound(); });
-  }
-  function viewRecover() {
-    app.innerHTML = '<div class="topbar"><div class="wrap"><b>Recover participant ID</b><a data-link href="/e/' + esc(S.slug) + '/login">← Sign in</a></div></div>' +
-      '<div class="main" style="margin-top:20px"><div class="card"><h2>Recover your ID and PIN</h2><p class="muted">Enter the NIC and mobile number you registered with. A new PIN will be issued.</p><div id="rErr"></div>' +
-      '<form class="form" id="rf"><div class="field"><label>NIC number</label><input id="rn"></div><div class="field"><label>Mobile number</label><input id="rm" type="tel"></div><button class="btn primary lg" type="submit">Recover</button></form></div></div>';
-    document.getElementById('rf').addEventListener('submit', function (e) {
-      e.preventDefault();
-      api('POST', '/api/p/recover', { exam_slug: S.slug, nic: document.getElementById('rn').value, mobile: document.getElementById('rm').value }).then(function (r) {
-        if (!r.ok) { document.getElementById('rErr').innerHTML = '<div class="alert err">' + esc(r.data.error) + '</div>'; return; }
-        app.innerHTML = '<div class="main" style="margin-top:30px"><div class="card center"><h2>Your details</h2><div class="idbox"><div class="lab">Participant ID</div><div class="val">' + esc(r.data.participant_id) + '</div><div class="lab" style="margin-top:14px">New PIN</div><div class="val pin">' + esc(r.data.pin) + '</div></div><a class="btn primary lg" data-link href="/e/' + esc(S.slug) + '/login">Sign in</a></div></div>';
-      });
-    });
   }
 
   /* ---------- results ---------- */

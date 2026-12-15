@@ -53,8 +53,10 @@ const normNic = (s) => String(s || '').trim().toUpperCase().replace(/\s+/g, '');
 const isNic = (s) => /^(\d{9}[VX]|\d{12})$/.test(s);
 const normMobile = (s) => { let d = String(s || '').replace(/[^\d+]/g, ''); if (d.startsWith('+')) d = d.slice(1); return d.replace(/\D/g, ''); };
 const isMobile = (d) => d.length >= 9 && d.length <= 15;
+/* Identity key for a phone number: the last 9 digits, so 0771234567, +94771234567 and 94771234567 are the same person. */
+const mobileKey = (d) => String(d || '').replace(/\D/g, '').slice(-9);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) && s.length <= 160;
 const clean = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 
-module.exports = { rid, code, newPin, sha256, hashPassword, verifyPassword, pinHash, safeEq, shuffle, hit, normNic, isNic, normMobile, isMobile, isEmail, clean, slugify };
+module.exports = { rid, code, newPin, sha256, hashPassword, verifyPassword, pinHash, safeEq, shuffle, hit, normNic, isNic, normMobile, isMobile, mobileKey, isEmail, clean, slugify };
